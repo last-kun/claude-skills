@@ -94,6 +94,7 @@ A guide for choosing the right skill for your task. For installation, see [Quick
 ### Specialized
 - **[Legacy Modernizer](https://jeffallan.github.io/claude-skills/skills/specialized/legacy-modernizer/)**: Legacy code modernization, migration strategies
 - **[Embedded Systems](https://jeffallan.github.io/claude-skills/skills/specialized/embedded-systems/)**: Embedded development, IoT, firmware, real-time systems
+- **[Embedded Systems Radar](plugin/skills/embedded-systems-radar/SKILL.md)**: Radar firmware, coherent acquisition, real-time signal processing, calibration and validation (Simplified Chinese)
 - **[Game Developer](https://jeffallan.github.io/claude-skills/skills/specialized/game-developer/)**: Game development, game engines, graphics, physics
 
 ### Workflow

@@ -1,6 +1,6 @@
-# RTOS Patterns
+# RTOS 常用开发模式
 
-## Task Creation and Management
+## 任务的创建与管理
 
 ```c
 #include "FreeRTOS.h"
@@ -8,27 +8,27 @@
 #include "queue.h"
 #include "semphr.h"
 
-// Task priorities (0 = lowest, configMAX_PRIORITIES-1 = highest)
+// 任务优先级从 0（最低）到 configMAX_PRIORITIES - 1（最高）
 #define PRIORITY_SENSOR     (tskIDLE_PRIORITY + 2)
 #define PRIORITY_PROCESSING (tskIDLE_PRIORITY + 1)
 #define PRIORITY_COMM       (tskIDLE_PRIORITY + 3)
 
-// Stack sizes (in words, not bytes)
+// 栈大小以字（word）为单位，每个字的字节数取决于移植平台
 #define STACK_SIZE_SENSOR   (256)
 #define STACK_SIZE_PROCESS  (512)
 
 void vSensorTask(void *pvParameters) {
     TickType_t xLastWakeTime = xTaskGetTickCount();
-    const TickType_t xFrequency = pdMS_TO_TICKS(100);  // 100ms period
+    const TickType_t xFrequency = pdMS_TO_TICKS(100);  // 周期为 100 ms
 
     for (;;) {
-        // Read sensor data
+        // 读取传感器数据
         uint16_t sensor_value = ADC_Read();
 
-        // Send to processing queue
+        // 将采样值发送到处理队列
         xQueueSend(xProcessQueue, &sensor_value, pdMS_TO_TICKS(10));
 
-        // Wait for next cycle (precise timing)
+        // 等待下一个周期的起点，避免累计误差
         vTaskDelayUntil(&xLastWakeTime, xFrequency);
     }
 }
@@ -37,18 +37,18 @@ void vProcessingTask(void *pvParameters) {
     uint16_t received_data;
 
     for (;;) {
-        // Block until data available
+        // 阻塞等待队列中的数据
         if (xQueueReceive(xProcessQueue, &received_data, portMAX_DELAY) == pdPASS) {
-            // Process data
+            // 处理采样值
             uint16_t result = ProcessSensorData(received_data);
 
-            // Signal completion
+            // 处理完成后释放信号量，通知其他任务
             xSemaphoreGive(xProcessDoneSemaphore);
         }
     }
 }
 
-// Task creation in main()
+// 在 main() 中调用此函数创建任务
 void CreateTasks(void) {
     xTaskCreate(vSensorTask, "Sensor", STACK_SIZE_SENSOR, NULL,
                 PRIORITY_SENSOR, &xSensorTaskHandle);
@@ -57,36 +57,36 @@ void CreateTasks(void) {
 }
 ```
 
-## Queue Communication
+## 通过队列通信
 
 ```c
-// Queue creation and usage
+// 创建和使用队列
 QueueHandle_t xDataQueue;
 QueueHandle_t xCommandQueue;
 
 void InitQueues(void) {
-    // Create queue for 10 uint32_t items
+    // 创建可容纳 10 个 uint32_t 元素的队列
     xDataQueue = xQueueCreate(10, sizeof(uint32_t));
 
-    // Create queue for command structures
+    // 创建存放命令结构体的队列
     xCommandQueue = xQueueCreate(5, sizeof(Command_t));
 
     if (xDataQueue == NULL || xCommandQueue == NULL) {
-        // Handle error - insufficient heap
+        // 处理堆空间不足的错误
         Error_Handler();
     }
 }
 
-// Producer task
+// 生产者任务
 void vProducerTask(void *pvParameters) {
     uint32_t data = 0;
 
     for (;;) {
         data++;
 
-        // Non-blocking send (timeout = 0)
+        // 非阻塞发送，超时时间设为 0
         if (xQueueSend(xDataQueue, &data, 0) != pdPASS) {
-            // Queue full - handle overflow
+            // 队列已满，丢弃旧数据以处理溢出
             DiscardOldData();
         }
 
@@ -94,12 +94,12 @@ void vProducerTask(void *pvParameters) {
     }
 }
 
-// Consumer task
+// 消费者任务
 void vConsumerTask(void *pvParameters) {
     uint32_t received;
 
     for (;;) {
-        // Block indefinitely until data available
+        // 一直阻塞到队列中有数据可读
         if (xQueueReceive(xDataQueue, &received, portMAX_DELAY) == pdPASS) {
             ProcessData(received);
         }
@@ -107,7 +107,7 @@ void vConsumerTask(void *pvParameters) {
 }
 ```
 
-## Mutex and Critical Sections
+## 互斥量与临界区
 
 ```c
 SemaphoreHandle_t xI2CMutex;
@@ -122,23 +122,23 @@ void InitMutexes(void) {
     }
 }
 
-// Safe shared resource access
+// 安全访问共享资源
 bool I2C_Write(uint8_t addr, uint8_t *data, size_t len) {
-    // Take mutex with timeout
+    // 尝试获取互斥量，等待时间有上限
     if (xSemaphoreTake(xI2CMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        // Critical section - exclusive I2C access
+        // 进入临界区，独占 I2C 总线
         bool result = HAL_I2C_Write(addr, data, len);
 
-        // Always release mutex
+        // 无论写入是否成功，都要释放互斥量
         xSemaphoreGive(xI2CMutex);
 
         return result;
     }
 
-    return false;  // Timeout
+    return false;  // 等待超时
 }
 
-// Very short critical section (disables interrupts)
+// 仅在极短的临界区内屏蔽中断
 void UpdateSharedCounter(void) {
     taskENTER_CRITICAL();
     g_shared_counter++;
@@ -146,26 +146,26 @@ void UpdateSharedCounter(void) {
 }
 ```
 
-## Binary Semaphores (Signaling)
+## 用二值信号量通知任务
 
 ```c
 SemaphoreHandle_t xDataReadySemaphore;
 
-// Interrupt signals task
+// 在中断中通知任务
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc) {
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
 
-    // Signal from ISR
+    // 在 ISR 中释放信号量
     xSemaphoreGiveFromISR(xDataReadySemaphore, &xHigherPriorityTaskWoken);
 
-    // Yield if higher priority task woken
+    // 若唤醒了更高优先级的任务，则请求切换上下文
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
 }
 
-// Task waits for interrupt
+// 任务等待中断通知
 void vADCTask(void *pvParameters) {
     for (;;) {
-        // Wait for ADC completion (from ISR)
+        // 等待 ISR 通知 ADC 转换完成
         if (xSemaphoreTake(xDataReadySemaphore, portMAX_DELAY) == pdTRUE) {
             uint16_t adc_value = HAL_ADC_GetValue(&hadc1);
             ProcessADCValue(adc_value);
@@ -174,14 +174,14 @@ void vADCTask(void *pvParameters) {
 }
 ```
 
-## Software Timers
+## 软件定时器
 
 ```c
 TimerHandle_t xWatchdogTimer;
 TimerHandle_t xBlinkTimer;
 
 void vWatchdogCallback(TimerHandle_t xTimer) {
-    // Periodic watchdog check
+    // 定期检查系统运行状态
     if (!SystemHealthCheck()) {
         SystemReset();
     }
@@ -192,21 +192,21 @@ void vBlinkCallback(TimerHandle_t xTimer) {
 }
 
 void InitTimers(void) {
-    // One-shot timer
+    // 每 5 秒触发一次看门狗检查，pdTRUE 表示自动重装
     xWatchdogTimer = xTimerCreate("Watchdog", pdMS_TO_TICKS(5000),
                                    pdTRUE, 0, vWatchdogCallback);
 
-    // Auto-reload timer
+    // 自动重装定时器
     xBlinkTimer = xTimerCreate("Blink", pdMS_TO_TICKS(500),
                                pdTRUE, 0, vBlinkCallback);
 
-    // Start timers
+    // 启动定时器
     xTimerStart(xWatchdogTimer, 0);
     xTimerStart(xBlinkTimer, 0);
 }
 ```
 
-## Event Groups
+## 事件组
 
 ```c
 EventGroupHandle_t xSystemEvents;
@@ -217,7 +217,7 @@ EventGroupHandle_t xSystemEvents;
 #define EVENT_ALL_READY      (EVENT_SENSOR_READY | EVENT_COMM_READY | EVENT_CALIBRATED)
 
 void vInitTask(void *pvParameters) {
-    // Initialize subsystems
+    // 初始化各子系统
     InitSensor();
     xEventGroupSetBits(xSystemEvents, EVENT_SENSOR_READY);
 
@@ -227,14 +227,14 @@ void vInitTask(void *pvParameters) {
     Calibrate();
     xEventGroupSetBits(xSystemEvents, EVENT_CALIBRATED);
 
-    vTaskDelete(NULL);  // Delete init task
+    vTaskDelete(NULL);  // 删除初始化任务
 }
 
 void vMainTask(void *pvParameters) {
-    // Wait for all subsystems ready
+    // 等待所有子系统就绪
     xEventGroupWaitBits(xSystemEvents, EVENT_ALL_READY, pdFALSE, pdTRUE, portMAX_DELAY);
 
-    // System fully initialized
+    // 系统初始化完成
     for (;;) {
         RunMainLoop();
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -242,15 +242,15 @@ void vMainTask(void *pvParameters) {
 }
 ```
 
-## Memory Management
+## 内存管理
 
 ```c
-// FreeRTOSConfig.h settings
-#define configTOTAL_HEAP_SIZE           ((size_t)(20 * 1024))  // 20KB heap
+// 在 FreeRTOSConfig.h 中配置
+#define configTOTAL_HEAP_SIZE           ((size_t)(20 * 1024))  // 堆大小为 20 KiB
 #define configMINIMAL_STACK_SIZE        ((uint16_t)128)
 #define configUSE_MALLOC_FAILED_HOOK    1
 
-// Heap usage monitoring
+// 监测堆使用情况
 void PrintHeapStats(void) {
     size_t free_heap = xPortGetFreeHeapSize();
     size_t min_ever_free = xPortGetMinimumEverFreeHeapSize();
@@ -259,55 +259,55 @@ void PrintHeapStats(void) {
     printf("Min Ever Free: %u bytes\n", min_ever_free);
 }
 
-// Stack overflow hook (enable in FreeRTOSConfig.h)
+// 栈溢出钩子函数，需在 FreeRTOSConfig.h 中启用
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
     printf("STACK OVERFLOW: %s\n", pcTaskName);
     Error_Handler();
 }
 
-// Malloc failed hook
+// 内存分配失败时调用的钩子函数
 void vApplicationMallocFailedHook(void) {
     printf("MALLOC FAILED\n");
     Error_Handler();
 }
 ```
 
-## Task Notifications (Lightweight Alternative)
+## 轻量级任务通知
 
 ```c
 TaskHandle_t xWorkerTaskHandle;
 
-// ISR notifies task (faster than semaphore)
+// ISR 直接通知任务，开销通常小于使用信号量
 void EXTI_IRQHandler(void) {
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
 
-    // Send notification with value
+    // 发送通知并设置对应的事件位
     xTaskNotifyFromISR(xWorkerTaskHandle, 0x01, eSetBits, &xHigherPriorityTaskWoken);
 
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
 }
 
-// Task waits for notification
+// 任务等待通知
 void vWorkerTask(void *pvParameters) {
     uint32_t ulNotificationValue;
 
     for (;;) {
-        // Wait for notification (replaces semaphore)
+        // 用任务通知代替信号量来等待事件
         if (xTaskNotifyWait(0x00, 0xFFFFFFFF, &ulNotificationValue, portMAX_DELAY) == pdTRUE) {
-            // Handle event based on notification value
+            // 根据通知值处理对应事件
             HandleEvent(ulNotificationValue);
         }
     }
 }
 ```
 
-## Best Practices
+## 实践建议
 
-- Use `vTaskDelayUntil()` for periodic tasks (prevents drift)
-- Keep ISRs short - defer work to tasks via queues/semaphores
-- Size stacks appropriately (monitor with `uxTaskGetStackHighWaterMark()`)
-- Use task notifications instead of semaphores when possible (lower overhead)
-- Protect shared resources with mutexes, not critical sections (unless very short)
-- Configure watchdog for production builds
-- Monitor heap usage to prevent fragmentation
-- Use priority inheritance mutexes to avoid priority inversion
+- 周期性任务使用 `vTaskDelayUntil()`，避免唤醒时间逐周期漂移。
+- 保持 ISR 简短，通过队列或信号量把耗时操作交给任务。
+- 用 `uxTaskGetStackHighWaterMark()` 监测栈的最小剩余空间，据此调整任务栈大小。
+- 场景允许时，优先用任务通知代替信号量，降低开销。
+- 优先用互斥量保护共享资源。仅当代码执行时间极短时，才考虑用屏蔽中断的临界区。
+- 为正式发布的固件配置看门狗。
+- 监测堆的使用情况，防范内存碎片问题。
+- 使用支持优先级继承的互斥量，缓解优先级反转。
